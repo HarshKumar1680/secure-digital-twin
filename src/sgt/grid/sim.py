@@ -1,3 +1,5 @@
+import warnings
+
 import numpy as np
 import pandapower as pp
 import pandapower.networks as pn
@@ -38,7 +40,9 @@ class GridSim:
         self.net.load.q_mvar = self.base_q_mvar * load_multiplier
 
         try:
-            pp.runpp(self.net, enforce_q_lims=True, numba=False)
+            with warnings.catch_warnings():
+                warnings.filterwarnings("ignore", category=DeprecationWarning, module=r"pandapower\..*")
+                pp.runpp(self.net, enforce_q_lims=True, numba=False)
             return bool(self.net["converged"])
         except pp.LoadflowNotConverged:
             return False

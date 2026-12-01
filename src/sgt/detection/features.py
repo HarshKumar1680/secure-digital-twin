@@ -7,11 +7,11 @@ class FeatureExtractor:
     Extracts time-series and spatial features for AI detection models.
     Yields a feature matrix of shape (num_buses, num_features).
     """
+
     def __init__(self, net: pp.pandapowerNet) -> None:
         self.net = net
         self.prev_state: dict[str, np.ndarray] | None = None
-        
-        # Precompute neighbors for each bus
+
         self.neighbors: dict[int, list[int]] = {}
         for bus in self.net.bus.index:
             lines = self.net.line[(self.net.line.from_bus == bus) | (self.net.line.to_bus == bus)]
@@ -21,37 +21,40 @@ class FeatureExtractor:
 
     def extract(self, current_state: dict[str, np.ndarray], residuals: dict[str, np.ndarray]) -> np.ndarray:
         """
-        Extracts features per bus.
-        Features: [vm, va, p, q, freq, roc_vm, residual_vm, neighbor_vm_mean]
+        Extract per-bus features:
+        [vm, va, p, q, freq, roc_vm, residual_vm, neighbor_vm_mean].
         """
-        num_buses = len(current_state["bus_vm_pu"])
-        num_features = 8
-        X = np.zeros((num_buses, num_features))
-        
-        freq_array = current_state.get("frequency_hz", np.full(num_buses, 60.0))
-        res_vm_array = residuals.get("bus_vm_pu", np.zeros(num_buses))
-        
+        vm_arr = np.nan_to_num(current_state["bus_vm_pu"], nan=0.0)
+        va_arr = np.nan_to_num(current_state["bus_va_degree"], nan=0.0)
+        num_buses = len(vm_arr)
+        p_arr = np.nan_to_num(current_state.get("bus_p_mw", np.zeros(num_buses)), nan=0.0)
+        q_arr = np.nan_to_num(current_state.get("bus_q_mvar", np.zeros(num_buses)), nan=0.0)
+        freq_arr = np.nan_to_num(current_state.get("frequency_hz", np.full(num_buses, 60.0)), nan=60.0)
+        res_vm_arr = np.nan_to_num(residuals.get("bus_vm_pu", np.zeros(num_buses)), nan=1.0)
+        prev_vm_arr = (
+            np.nan_to_num(self.prev_state["bus_vm_pu"], nan=0.0)
+            if self.prev_state is not None
+            else None
+        )
+
+        features = np.zeros((num_buses, 8), dtype=float)
         for i in range(num_buses):
-            vm = current_state["bus_vm_pu"][i]
-            va = current_state["bus_va_degree"][i]
-            p = current_state.get("bus_p_mw", np.zeros(num_buses))[i]
-            q = current_state.get("bus_q_mvar", np.zeros(num_buses))[i]
-            freq = freq_array[i]
-            
-            roc_vm = 0.0
-            if self.prev_state is not None:
-                roc_vm = vm - self.prev_state["bus_vm_pu"][i]
-                
-            residual_vm = res_vm_array[i]
-            
-            # Neighbor mean
+            vm = float(vm_arr[i])
+            roc_vm = vm - float(prev_vm_arr[i]) if prev_vm_arr is not None else 0.0
             neighbor_buses = self.neighbors.get(i, [])
-            if neighbor_buses:
-                neighbor_vm_mean = float(np.mean([current_state["bus_vm_pu"][n] for n in neighbor_buses]))
-            else:
-                neighbor_vm_mean = vm
-                
-            X[i] = [vm, va, p, q, freq, roc_vm, residual_vm, neighbor_vm_mean]
-            
-        self.prev_state = current_state.copy()
-        return X
+            neighbor_vm_mean = (
+                float(np.mean([vm_arr[n] for n in neighbor_buses])) if neighbor_buses else vm
+            )
+            features[i] = [
+                vm,
+                float(va_arr[i]),
+                float(p_arr[i]),
+                float(q_arr[i]),
+                float(freq_arr[i]),
+                roc_vm,
+                float(res_vm_arr[i]),
+                neighbor_vm_mean,
+            ]
+
+        self.prev_state = {k: v.copy() for k, v in current_state.items()}
+        return features

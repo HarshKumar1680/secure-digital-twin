@@ -9,7 +9,7 @@ At each timestep $t$, an instantaneous suspicion score $S_i(t)$ is computed for 
 $S_i(t) = w_1 P_{AI}(t) + w_2 R_{phys}(t) + w_3 (1 - C_{temp}(t)) + w_4 (1 - C_{spat}(t))$
 
 Where:
-*   $P_{AI}(t) \in [0, 1]$ is the output probability of attack from the AI Detection ensemble.
+*   $P_{AI}(t) \in [0, 1]$ is the anomaly output from the AI Detection model (`IsoForestDetector`).
 *   $R_{phys}(t) \in [0, 1]$ is the normalized physical residual from the WLS state estimator.
 *   $C_{temp}(t) \in [0, 1]$ represents temporal consistency (similarity to the previous timestep).
 *   $C_{spat}(t) \in [0, 1]$ represents spatial agreement with topologically neighboring sensors.

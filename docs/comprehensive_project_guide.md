@@ -24,11 +24,12 @@ In reality, sensors are never perfect.
 ---
 
 ## 4. The Threat Model: Attack Simulator
-The `AttackSimulator` sits between the sensors and the control center. It can execute three distinct cyber-attacks:
+The `AttackSimulator` sits between the sensors and the control center. It can execute four distinct cyber-attacks:
 
-1.  **False Data Injection (FDI):** The attacker hacks an RTU and adds a mathematical spike to the reading. For example, changing a safe `1.0 pu` voltage reading to a dangerous `3.0 pu`. The goal is to trick the twin into thinking there is a severe overvoltage.
-2.  **Denial of Service (DoS):** The attacker floods the communication network with junk, preventing the RTU data from reaching the control center. In our code, this manifests as `NaN` (Not a Number) missing data.
-3.  **Replay Attack:** The attacker records 10 minutes of normal, healthy grid data. Later, when a physical fault actually occurs on the grid, they "replay" the old healthy data. The control center thinks everything is fine, while the physical grid melts down.
+1.  **False Data Injection (FDI):** The attacker hacks an RTU and scales or perturbs voltage or active power readings (e.g., changing a safe `1.0 pu` voltage reading to `3.0 pu` or injecting a `+150%` power spike).
+2.  **Denial of Service (DoS):** The attacker floods the communication network, preventing RTU data from reaching the control center (`NaN` dropout).
+3.  **Replay Attack:** The attacker records a snapshot of historical telemetry and replays frozen values while the physical grid shifts.
+4.  **Command Spoofing:** The attacker spoofs an unauthorized breaker trip on a transmission line (forcing line flow telemetry to `0.0 MW`).
 
 ---
 
@@ -70,17 +71,16 @@ The `SecureDigitalTwinOrchestrator` runs the master loop every single second (ti
 
 ---
 
-## 9. Evaluation & Benchmarking
-To mathematically prove the system works, the `BenchmarkRunner` performs an **Ablation Study**.
-It runs two digital twins side-by-side during a massive cyber-attack:
-*   **Baseline Twin:** Runs standard WLS without the AI Trust Engine.
+## 9. Verification & Workflow Summary
+To verify system resilience, [`scripts/final_demo.py`](../scripts/final_demo.py) and the live dashboard compare raw compromised telemetry and baseline WLS estimation against the Trust-Aware Digital Twin:
+*   **Baseline Twin:** Runs standard WLS without trust isolation.
 *   **Proposed Twin:** Runs our Trust-Aware framework.
-*   **Metric:** We measure the **Root Mean Square Error (RMSE)**. The lower the RMSE, the closer the twin is to the true ground truth. The dashboard live-plots this RMSE to visually prove that our Twin maintains a near-zero error even while under heavy attack.
+*   **Metric:** We measure the **Root Mean Square Error (RMSE)**. The lower the RMSE, the closer the twin is to the true ground truth. The dashboard live-plots both Raw SCADA RMSE and Twin Reconstructed RMSE to visually prove that our Twin maintains near-zero error even while under heavy attack and restores cleanly during recovery.
 
 ---
 
 ## 10. The Live Demonstration Dashboard
-The `dash` application brings the entire mathematical framework to life visually.
-*   **Real-time execution:** It runs the Orchestrator loop 60 times a minute.
-*   **Interactive Controls:** Users can manually trigger FDI and DoS attacks on specific buses.
-*   **Live Proof:** Observers can watch the raw compromised data (Red X's) diverge from reality, watch the AI dynamically slash the Trust Scores (Green bars turning Red), and watch the Digital Twin (Blue dashed line) completely ignore the hack and reconstruct the grid perfectly.
+The light-theme `dash` application brings the entire autonomous defense workflow to life visually:
+*   **Autonomous Lifecycle:** Starts healthy (Green), automatically detects any triggered attack (Red), runs threat analysis and trust isolation, executes smooth multi-stage recovery (Amber progress bar), and restores cleanly back to healthy operation (Green).
+*   **Interactive Scenario Controls:** Click any of the 5 attack scenarios (`Voltage FDI`, `Power FDI`, `DoS Dropout`, `Replay Attack`, `Command Spoofing`) to trigger detection and autonomous recovery.
+*   **Live Proof:** Observers can watch compromised readings diverge, see normalized Kirchhoff residuals cross the threshold, watch sensor trust scores drop below `0.3` and climb back to `1.0`, and verify that the Digital Twin's WLS estimate tracks ground truth throughout.

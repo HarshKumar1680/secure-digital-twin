@@ -21,7 +21,7 @@ This document explains the physical components of the power grid being simulated
 *   **What they are:** Cities, industrial factories, and residential neighborhoods pulling power *out* of the grid.
 *   **In our system:** 11 of the 14 buses have active loads connected to them. The simulated demand of these loads fluctuates naturally over time (which is why the voltage lines on the dashboard constantly wiggle).
 
-### 4. Transmission Lines (Edges)
-*   **What they are:** The high-voltage physical cables connecting the buses together. 
-*   **In our system:** There are 20 interconnected lines bridging the 14 buses. 
+### 4. Transmission Lines & Transformers (Edges)
+*   **What they are:** The high-voltage physical cables and transformers connecting the buses together. 
+*   **In our system:** There are 15 transmission lines and 5 transformers (20 branches total) bridging the 14 buses. 
 *   **Cyber-Resilience Mechanism:** Because these physical cables connect the buses, the electrical physics (Ohm's Law and Kirchhoff's Laws) mathematically tie the voltages of Bus A and Bus B together based on the power flowing between them. **If a hacker spoofs the RTU at Bus 2, the Digital Twin looks at the power flowing from Bus 1 and Bus 3, realizes the hacker's numbers are mathematically impossible, and isolates the sensor!**

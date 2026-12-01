@@ -17,7 +17,7 @@ flowchart TD
     end
 
     subgraph Security AI Layer
-        D[FeatureExtractor] -->|X matrix: ndarray| E(AI Detection Ensemble)
+        D[FeatureExtractor] -->|X matrix: ndarray| E(IsoForestDetector)
         E -->|Attack Probabilities: ndarray| F(TrustEngine)
     end
     

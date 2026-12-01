@@ -108,7 +108,7 @@ Our design addresses specific vulnerabilities and gaps exposed in recent peer-re
 
 ## Slide 5: System Architecture & Closed-Loop Pipeline
 
-The framework operates in a continuous 1-Hz autonomous loop orchestrated by [`src/sgt/orchestrator.py`](file:///d:/COLLEGE/GitHub/Secure%20Digital%20Twin/src/sgt/orchestrator.py):
+The framework operates in a continuous autonomous loop orchestrated by [`src/sgt/orchestrator.py`](../src/sgt/orchestrator.py) and [`src/sgt/dashboard/controller.py`](../src/sgt/dashboard/controller.py):
 
 ```mermaid
 flowchart TD
@@ -128,7 +128,7 @@ flowchart TD
 
 ## Slide 6: Physical Grid Simulation & AC Power Flow Mathematics
 
-The physical layer is implemented in [`src/sgt/grid/sim.py`](file:///d:/COLLEGE/GitHub/Secure%20Digital%20Twin/src/sgt/grid/sim.py) using the **standardized IEEE 14-bus transmission benchmark network**:
+The physical layer is implemented in [`src/sgt/grid/sim.py`](../src/sgt/grid/sim.py) using the **standardized IEEE 14-bus transmission benchmark network**:
 
 * **Substations (14 Buses):** High-voltage transmission nodes ($132\text{ kV} / 33\text{ kV}$).
 * **Generators (5 Units):**
@@ -153,7 +153,7 @@ $$P_{\text{generation}} = \sum_{k=1}^{11} P_{\text{load}, k} + P_{\text{losses}}
 
 ## Slide 7: Multi-Rate Sensor Telemetry Layer & Noise Formulation
 
-Implemented in [`src/sgt/sensors/models.py`](file:///d:/COLLEGE/GitHub/Secure%20Digital%20Twin/src/sgt/sensors/models.py):
+Implemented in [`src/sgt/sensors/models.py`](../src/sgt/sensors/models.py):
 
 * **Phasor Measurement Units (PMUs):** High accuracy ($\sigma = 0.001$, $0.1\%$ noise). Measures bus voltage magnitude $V_i$ and phase angle $\theta_i$.
 * **Remote Terminal Units (RTUs):** Standard accuracy ($\sigma = 0.010$, $1.0\%$ noise). Measures active power injections $P_i$, reactive power $Q_i$, and branch flows $P_{ij}, Q_{ij}$.
@@ -169,7 +169,7 @@ $$z_{\theta, i}(t) = y_{\theta, i}(t) + \mathcal{N}\left(0, (10 \cdot \sigma_{\t
 
 ## Slide 8: Cyber-Attack Simulator & Formal Threat Models
 
-Implemented in [`src/sgt/attacks/models.py`](file:///d:/COLLEGE/GitHub/Secure%20Digital%20Twin/src/sgt/attacks/models.py). The adversary is positioned on the communication network or inside compromised RTU firmware:
+Implemented in [`src/sgt/attacks/models.py`](../src/sgt/attacks/models.py). The adversary is positioned on the communication network or inside compromised RTU firmware:
 
 ```
 [ Field Sensor Telemetry ] ──► [ Cyber-Attack Simulator ] ──► [ SCADA Energy Management System ]
@@ -226,7 +226,7 @@ For each bus $i$ at timestep $t$, the system constructs a rich spatio-temporal f
 
 ## Slide 10: Mathematical Formulation of the Dynamic Trust Engine
 
-Implemented in [`src/sgt/trust/engine.py`](file:///d:/COLLEGE/GitHub/Secure%20Digital%20Twin/src/sgt/trust/engine.py). Every sensor $i$ possesses a continuous credibility score $T_i(t) \in [0.0, 1.0]$.
+Implemented in [`src/sgt/trust/engine.py`](../src/sgt/trust/engine.py). Every sensor $i$ possesses a continuous credibility score $T_i(t) \in [0.0, 1.0]$.
 
 ### Multi-Criteria Suspicion Engine:
 Suspicion combines multi-domain evidence to prevent false alarms:
@@ -257,7 +257,7 @@ $$T_i(t) = \begin{cases}
 
 ## Slide 11: Trust-Weighted WLS State Estimation & State Reconstruction
 
-Implemented in [`src/sgt/twin/core.py`](file:///d:/COLLEGE/GitHub/Secure%20Digital%20Twin/src/sgt/twin/core.py):
+Implemented in [`src/sgt/twin/core.py`](../src/sgt/twin/core.py):
 
 ### Traditional WLS State Estimation:
 Finds state vector $\hat{x} = [V, \theta]$ minimizing weighted measurement error:
@@ -280,7 +280,7 @@ Even when Bus 2's voltage sensor is isolated, redundant active and reactive powe
 
 ## Slide 12: Experimental Results & Ablation Study
 
-Benchmark conducted using [`scripts/bench.py`](file:///d:/COLLEGE/GitHub/Secure%20Digital%20Twin/scripts/bench.py) and [`src/sgt/evaluation/benchmark.py`](file:///d:/COLLEGE/GitHub/Secure%20Digital%20Twin/src/sgt/evaluation/benchmark.py) over 70 timesteps comparing:
+Benchmark conducted using [`src/sgt/dashboard/controller.py`](../src/sgt/dashboard/controller.py) and [`scripts/final_demo.py`](../scripts/final_demo.py) comparing:
 1. **Baseline WLS:** Standard Energy Management System without Trust Engine.
 2. **Proposed Secure Digital Twin:** Trust-Aware WLS with dynamic sensor isolation.
 
@@ -310,28 +310,31 @@ Benchmark conducted using [`scripts/bench.py`](file:///d:/COLLEGE/GitHub/Secure%
 
 ## Slide 13: Live Interactive SCADA Operations Dashboard
 
-Our full-stack interactive dashboard runs live on `http://localhost:8050/` via [`src/sgt/dashboard/app.py`](file:///d:/COLLEGE/GitHub/Secure%20Digital%20Twin/src/sgt/dashboard/app.py):
+Our full-stack interactive dashboard runs live on `http://127.0.0.1:8050/` via [`src/sgt/dashboard/app.py`](../src/sgt/dashboard/app.py):
 
 ```
 +---------------------------------------------------------------------------------------+
-|  ⚡ Cyber-Physical Smart Grid Operations Center (IEEE 14-Bus)   [STATUS: NOMINAL/ATTACK]|
+|  Secure Digital Twin — Power Grid Telemetry & Defense      [● Healthy · Normal Op.]   |
 +---------------------------------------------------------------------------------------+
-|  [🔥 Voltage FDI] [⚡ Power FDI] [🔌 DoS Drop] [🔄 Replay] [🔀 Command Spoof] [🔄 Restore]|
+|  SIMULATE ATTACK: [Voltage FDI] [Power FDI] [DoS Dropout] [Replay] [Command Spoofing] |
 +---------------------------------------------------------------------------------------+
-|  TOTAL LOAD: 266 MW | TOTAL GEN: 280 MW | REACTIVE: 75 MVAr | PEAK LINE: 74% | TEMP: 48°C |
+|  1. Normal Operation -> 2. Attack Detected -> 3. Recovery Started -> 4. Completed -> 5|
+|  [======================== Smooth Autonomous Recovery Progress =====================] |
++---------------------------------------------------------------------------------------+
+|  ACTIVE LOAD | GENERATION | REACTIVE POWER | PEAK LINE | TRAFO TEMP | SYSTEM INTEGRITY|
 +---------------------------------------------------+-----------------------------------+
-| PANEL 1: Bus Voltage Profile (pu)                 | PANEL 2: Active & Reactive Power  |
+| PANEL 1: Bus Voltage Profile (pu)                 | PANEL 2: Bus Power Injections     |
 | - Green: True Physical Ground Truth               | - Green: True Active Power (MW)   |
-| - Red X: Compromised Sensor Readings              | - Red Triangles: Forged Injections|
-| - Cyan Dashed: Trust-Reconstructed State          | - Purple Bars: Reactive MVAr      |
+| - Red X: Compromised Voltage Telemetry            | - Red ▲: Compromised Power (MW)   |
+| - Teal Dashed: Twin WLS Estimate                  | - Indigo Bars: Reactive MVAr      |
 +---------------------------------------------------+-----------------------------------+
-| PANEL 3: Line Loading & Congestion (%)            | PANEL 4: Dynamic Sensor Trust [0,1]|
-| - 20 Lines with 100% Thermal Rating Limit         | - Green (>0.7), Amber, Red (<0.3) |
-| - Shows tripped/spoofed breakers in real time     | - Live decay and slow hysteresis  |
+| PANEL 3: Transmission Line Power Flows (MW)       | PANEL 4: Sensor Trust Scores [0,1]|
+| - 15 Lines (SCADA Bar vs. Twin Reconstructed)     | - Green (≥0.7), Amber, Red (<0.3) |
+| - Isolates & reconstructs spoofed Line 1          | - Dynamic decay & recovery curve  |
 +---------------------------------------------------+-----------------------------------+
-| PANEL 5: Kirchhoff Law Physical Residuals         | PANEL 6: Real-Time RMSE Tracking  |
-| - |ΔV| and |ΔP| Kirchhoff balance violations      | - Real-time error history         |
-| - Proves data mathematically breaks physics       | - Proves twin maintains near-0 err|
+| PANEL 5: Physical Consistency Residuals           | PANEL 6: Composite RMSE Tracking  |
+| - Normalized |ΔV| & |ΔP| vs. 1.0 Threshold        | - Raw SCADA vs. Digital Twin Error|
+| - Zero false alarms under nominal noise           | - Proves twin stays flat near 0   |
 +---------------------------------------------------+-----------------------------------+
 ```
 

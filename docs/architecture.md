@@ -23,7 +23,7 @@ The core twin maintains the logical representation of the physical grid.
 
 ## Security and Trust Layer
 This layer forms the novel contribution of the architecture.
-*   **AI Detection Modules**: An ensemble of machine learning models (Autoencoders, LSTMs, XGBoost, Isolation Forests) analyzes time-series sensor data and state estimation residuals to flag anomalies.
+*   **AI Detection Module**: An unsupervised Isolation Forest model (`IsoForestDetector`) analyzes spatio-temporal sensor features and state estimation residuals to flag anomalies.
 *   **Trust Engine**: Each sensor is assigned a dynamic trust score $\in [0, 1]$. Scores are updated per time step based on AI detector confidence, temporal consistency, spatial (neighbor) agreement, and historical reliability.
 
 ## Recovery and Decision Engine

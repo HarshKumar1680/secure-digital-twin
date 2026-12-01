@@ -1,6 +1,0 @@
-Model,Accuracy,Precision,Recall,F1-Score,FPR,Detection Delay
-Random Forest,1.0,0.0,0.0,0.0,0.0,0.0
-XGBoost,1.0,0.0,0.0,0.0,0.0,0.0
-Isolation Forest,0.9401785714285714,0.0,0.0,0.0,0.059821428571428574,0.0
-Autoencoder,0.0,0.0,0.0,0.0,1.0,0.0
-LSTM,1.0,0.0,0.0,0.0,0.0,0.0
