@@ -52,6 +52,17 @@ Run the standalone orchestrator simulation:
 
 *(Tip: If you activate the virtual environment first via `.\.venv\Scripts\Activate.ps1`, you can also use `python`, `pytest`, `ruff`, and `mypy` directly.)*
 
+## Deployment (Render)
+The repository includes [render.yaml](render.yaml) and [requirements.txt](requirements.txt) for deploying the live dashboard to Render:
+
+1. Push your repository to GitHub (`git add . && git commit -m "Prepare Render deployment" && git push`).
+2. On [Render](https://render.com), choose **New → Blueprint** and connect your GitHub repository (Render automatically reads `render.yaml`), **or** choose **New → Web Service** with:
+   - **Runtime**: `Python 3`
+   - **Build Command**: `pip install ".[deploy]"`
+   - **Start Command**: `gunicorn sgt.dashboard.app:server --bind 0.0.0.0:$PORT --workers 1 --threads 4 --timeout 120`
+   - **Health Check Path**: `/healthz`
+3. Wait for the build to complete and open your `.onrender.com` URL. *(Single-worker `--workers 1 --threads 4` keeps the in-memory `DashboardController` simulation consistent across browser requests.)*
+
 ## Documentation
 See [docs/final_presentation.md](docs/final_presentation.md) and [docs/comprehensive_project_guide.md](docs/comprehensive_project_guide.md) for the complete architecture, threat models, and mathematical formulation.
 

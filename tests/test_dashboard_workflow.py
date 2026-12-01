@@ -1,6 +1,6 @@
 import numpy as np
 
-from sgt.dashboard.app import app, update_dashboard
+from sgt.dashboard.app import app, server, update_dashboard
 from sgt.dashboard.controller import DashboardController, LifecycleStage
 from sgt.dashboard.figures import (
     build_error_history_figure,
@@ -92,3 +92,13 @@ def test_dashboard_figures_and_callback_render() -> None:
 
     callback_output = update_dashboard(1)
     assert len(callback_output) == 25
+
+
+def test_wsgi_server_and_health_endpoint() -> None:
+    client = server.test_client()
+    health_resp = client.get("/healthz")
+    assert health_resp.status_code == 200
+    assert health_resp.data == b"ok"
+
+    index_resp = client.get("/")
+    assert index_resp.status_code == 200

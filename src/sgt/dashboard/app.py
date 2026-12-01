@@ -3,6 +3,7 @@ Final Demonstration Dashboard for the Trust-Aware Secure Digital Twin Framework.
 Minimal light-theme operations dashboard with autonomous attack detection,
 trust-weighted WLS recovery, and smooth restoration back to a healthy state.
 """
+import os
 from typing import Any
 
 import dash
@@ -431,6 +432,15 @@ def _render_lifecycle_panel(snap: DashboardSnapshot) -> html.Div:
 
 controller = DashboardController()
 app = dash.Dash(__name__, title="Secure Digital Twin — Power Grid Defense")
+server = app.server
+
+
+def healthz() -> tuple[str, int]:
+    """Lightweight health check endpoint for cloud deployment probes."""
+    return "ok", 200
+
+
+server.add_url_rule("/healthz", view_func=healthz)
 
 app.layout = html.Div(
     style={
@@ -691,7 +701,10 @@ def update_dashboard(_n: int, _action_event: Any = None) -> tuple[Any, ...]:
 
 
 def run_app() -> None:
-    app.run(debug=False, host="127.0.0.1", port=8050)
+    default_host = "0.0.0.0" if "PORT" in os.environ else "127.0.0.1"
+    host = os.environ.get("HOST", default_host)
+    port = int(os.environ.get("PORT", "8050"))
+    app.run(debug=False, host=host, port=port)
 
 
 if __name__ == "__main__":

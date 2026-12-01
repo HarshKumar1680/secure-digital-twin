@@ -1,3 +1,4 @@
+import threading
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -76,6 +77,7 @@ class DashboardController:
     HISTORY_LENGTH = 60
 
     def __init__(self, case_name: str = "case14", seed: int = 42) -> None:
+        self._lock = threading.Lock()
         self.case_name = case_name
         self.seed = seed
         self.detector = train_baseline_detector(case_name=case_name, steps=30, seed=seed)
@@ -83,6 +85,10 @@ class DashboardController:
 
     def reset(self) -> None:
         """Reset grid, telemetry, trust engine, and lifecycle state to healthy baseline."""
+        with self._lock:
+            self._reset_unlocked()
+
+    def _reset_unlocked(self) -> None:
         self.grid = GridSim(self.case_name)
         self.sensors = SensorNetwork(seed=self.seed)
         self.attacker = AttackSimulator([])
@@ -142,6 +148,10 @@ class DashboardController:
         Inject a cyber-attack vector. The dashboard automatically detects, isolates,
         recovers, and restores the grid back to a healthy state without manual intervention.
         """
+        with self._lock:
+            self._trigger_attack_unlocked(kind)
+
+    def _trigger_attack_unlocked(self, kind: str) -> None:
         t = self.time_step
         if kind == "voltage_fdi" and not self._has_attack_type(FDIAttack, "bus_vm_pu"):
             self.attacker.add_attack(
@@ -384,6 +394,10 @@ class DashboardController:
 
     def step(self) -> DashboardSnapshot:
         """Advance simulation by one timestep and return a complete UI snapshot."""
+        with self._lock:
+            return self._step_unlocked()
+
+    def _step_unlocked(self) -> DashboardSnapshot:
         self.time_step += 1
 
         # Clear active simulated attack prior to telemetry polling on recovery Phase 2 entry.
