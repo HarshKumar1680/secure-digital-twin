@@ -80,7 +80,7 @@ class DashboardController:
         self._lock = threading.Lock()
         self.case_name = case_name
         self.seed = seed
-        self.detector = train_baseline_detector(case_name=case_name, steps=30, seed=seed)
+        self.detector = train_baseline_detector(case_name=case_name, steps=12, seed=seed)
         self.reset()
 
     def reset(self) -> None:

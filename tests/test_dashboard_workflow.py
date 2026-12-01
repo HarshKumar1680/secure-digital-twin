@@ -102,3 +102,7 @@ def test_wsgi_server_and_health_endpoint() -> None:
 
     index_resp = client.get("/")
     assert index_resp.status_code == 200
+
+    css_resp = client.get("/assets/styles.css")
+    assert css_resp.status_code == 200
+    assert b"attack-pill" in css_resp.data

@@ -59,7 +59,7 @@ The repository includes [render.yaml](render.yaml) and [requirements.txt](requir
 2. On [Render](https://render.com), choose **New → Blueprint** and connect your GitHub repository (Render automatically reads `render.yaml`), **or** choose **New → Web Service** with:
    - **Runtime**: `Python 3`
    - **Build Command**: `pip install ".[deploy]"`
-   - **Start Command**: `gunicorn sgt.dashboard.app:server --bind 0.0.0.0:$PORT --workers 1 --threads 4 --timeout 120`
+   - **Start Command**: `gunicorn sgt.dashboard.app:server --bind 0.0.0.0:$PORT --workers 1 --threads 2 --timeout 120`
    - **Health Check Path**: `/healthz`
 3. Wait for the build to complete and open your `.onrender.com` URL. *(Single-worker `--workers 1 --threads 4` keeps the in-memory `DashboardController` simulation consistent across browser requests.)*
 

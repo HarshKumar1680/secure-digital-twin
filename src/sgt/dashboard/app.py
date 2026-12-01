@@ -4,6 +4,7 @@ Minimal light-theme operations dashboard with autonomous attack detection,
 trust-weighted WLS recovery, and smooth restoration back to a healthy state.
 """
 import os
+from pathlib import Path
 from typing import Any
 
 import dash
@@ -69,7 +70,7 @@ STAGE_INDEX_MAP: dict[LifecycleStage, int] = {
 }
 
 
-def _kpi_card(title: str, value_id: str, subtitle: str) -> html.Div:
+def _kpi_card(title: str, value_id: str, subtitle: str, initial_value: str) -> html.Div:
     return html.Div(
         className="kpi-card",
         children=[
@@ -83,6 +84,7 @@ def _kpi_card(title: str, value_id: str, subtitle: str) -> html.Div:
                 },
             ),
             html.Div(
+                initial_value,
                 id=value_id,
                 className="tabular-nums",
                 style={
@@ -101,7 +103,13 @@ def _kpi_card(title: str, value_id: str, subtitle: str) -> html.Div:
     )
 
 
-def _integrity_kpi_card() -> html.Div:
+def _integrity_kpi_card(
+    initial_val: str,
+    initial_style: dict[str, Any],
+    initial_badge: str,
+    initial_badge_style: dict[str, Any],
+    initial_sub: str,
+) -> html.Div:
     return html.Div(
         id="kpi-integrity-card",
         className="kpi-card",
@@ -119,28 +127,20 @@ def _integrity_kpi_card() -> html.Div:
                         },
                     ),
                     html.Span(
+                        initial_badge,
                         id="kpi-trust-badge",
-                        style={
-                            "fontSize": "0.7em",
-                            "fontWeight": "600",
-                            "padding": "2px 7px",
-                            "borderRadius": "999px",
-                        },
+                        style=initial_badge_style,
                     ),
                 ],
             ),
             html.Div(
+                initial_val,
                 id="kpi-trust",
                 className="tabular-nums",
-                style={
-                    "fontSize": "1.52em",
-                    "fontWeight": "600",
-                    "color": GREEN,
-                    "marginTop": "5px",
-                    "letterSpacing": "-0.02em",
-                },
+                style=initial_style,
             ),
             html.Div(
+                initial_sub,
                 id="kpi-trust-sub",
                 style={"fontSize": "0.77em", "color": TEXT_MUTED, "marginTop": "3px"},
             ),
@@ -148,12 +148,13 @@ def _integrity_kpi_card() -> html.Div:
     )
 
 
-def _graph_card(graph_id: str) -> html.Div:
+def _graph_card(graph_id: str, initial_figure: Any) -> html.Div:
     return html.Div(
         style=CARD_STYLE,
         children=[
             dcc.Graph(
                 id=graph_id,
+                figure=initial_figure,
                 style={"height": "345px"},
                 config={"displayModeBar": False},
             )
@@ -430,8 +431,115 @@ def _render_lifecycle_panel(snap: DashboardSnapshot) -> html.Div:
     )
 
 
+def _build_dashboard_payload(snap: DashboardSnapshot) -> tuple[Any, ...]:
+    fig_v = build_voltage_figure(snap)
+    fig_p = build_power_figure(snap)
+    fig_l = build_line_flow_figure(snap)
+    fig_t = build_trust_figure(snap)
+    fig_r = build_residual_figure(snap)
+    fig_e = build_error_history_figure(snap)
+
+    min_trust = min(float(np.min(snap.bus_trust)), float(np.min(snap.line_trust)))
+    avg_trust = float(np.mean(snap.bus_trust))
+    trusted_buses = int(np.sum(snap.bus_trust >= 0.7))
+
+    if snap.stage in {LifecycleStage.ATTACK_DETECTED, LifecycleStage.THREAT_ANALYSIS}:
+        trust_txt = f"{min_trust:.2f}"
+        trust_color = RED
+        badge_txt = "Isolating"
+        badge_style = {
+            "fontSize": "0.7em",
+            "fontWeight": "600",
+            "padding": "2px 8px",
+            "borderRadius": "999px",
+            "backgroundColor": "#fef2f2",
+            "color": "#b91c1c",
+            "border": "1px solid #fecaca",
+        }
+        trust_sub = f"{trusted_buses}/14 buses trusted · WLS active"
+        state_lbl = "Attack active · Auto-recovery starts automatically"
+    elif snap.stage == LifecycleStage.RECOVERY_STARTED:
+        trust_txt = f"{min_trust:.2f}"
+        trust_color = AMBER
+        badge_txt = f"{snap.recovery_progress}%"
+        badge_style = {
+            "fontSize": "0.7em",
+            "fontWeight": "600",
+            "padding": "2px 8px",
+            "borderRadius": "999px",
+            "backgroundColor": "#fffbeb",
+            "color": "#b45309",
+            "border": "1px solid #fde68a",
+        }
+        trust_sub = f"{trusted_buses}/14 buses trusted · Restoring"
+        state_lbl = f"Mitigating attack · {snap.recovery_progress}% complete"
+    else:
+        trust_txt = f"{avg_trust:.2f}"
+        trust_color = GREEN
+        badge_txt = "Nominal"
+        badge_style = {
+            "fontSize": "0.7em",
+            "fontWeight": "600",
+            "padding": "2px 8px",
+            "borderRadius": "999px",
+            "backgroundColor": "#f0fdf4",
+            "color": "#15803d",
+            "border": "1px solid #bbf7d0",
+        }
+        trust_sub = f"{trusted_buses}/14 buses trusted"
+        state_lbl = "Click any attack scenario to test autonomous recovery"
+
+    banner_content, banner_style = _render_status_indicator(snap)
+    lifecycle_panel = _render_lifecycle_panel(snap)
+
+    active_cls = (
+        "attack-pill-recovering"
+        if snap.stage == LifecycleStage.RECOVERY_STARTED
+        else "attack-pill-active"
+    )
+    btn_classes = [
+        active_cls if kind in snap.active_attack_kinds else "attack-pill"
+        for _btn_id, kind, _label, _tag, _tip in ATTACK_CONTROLS
+    ]
+
+    return (
+        fig_v,
+        fig_p,
+        fig_l,
+        fig_t,
+        fig_r,
+        fig_e,
+        f"{snap.total_load_p:.1f} MW",
+        f"{snap.total_gen_p:.1f} MW",
+        f"{snap.total_load_q:.1f} MVAr",
+        f"{snap.peak_line_load:.1f}% (L{snap.peak_line_idx})",
+        f"{snap.trafo_temp:.1f} °C",
+        trust_txt,
+        {
+            "fontSize": "1.52em",
+            "fontWeight": "600",
+            "color": trust_color,
+            "marginTop": "5px",
+            "letterSpacing": "-0.02em",
+        },
+        badge_txt,
+        badge_style,
+        trust_sub,
+        banner_content,
+        banner_style,
+        lifecycle_panel,
+        state_lbl,
+        *btn_classes,
+    )
+
+
 controller = DashboardController()
-app = dash.Dash(__name__, title="Secure Digital Twin — Power Grid Defense")
+ASSETS_DIR = str(Path(__file__).resolve().parent / "assets")
+app = dash.Dash(
+    __name__,
+    assets_folder=ASSETS_DIR,
+    title="Secure Digital Twin — Power Grid Defense",
+)
 server = app.server
 
 
@@ -441,6 +549,8 @@ def healthz() -> tuple[str, int]:
 
 
 server.add_url_rule("/healthz", view_func=healthz)
+
+_initial_payload = _build_dashboard_payload(controller.step())
 
 app.layout = html.Div(
     style={
@@ -483,7 +593,12 @@ app.layout = html.Div(
                         ),
                     ]
                 ),
-                html.Div(id="status-banner", className="status-banner-transition"),
+                html.Div(
+                    _initial_payload[16],
+                    id="status-banner",
+                    className="status-banner-transition",
+                    style=_initial_payload[17],
+                ),
             ],
         ),
         # Interactive Attack Simulation Bar
@@ -515,7 +630,7 @@ app.layout = html.Div(
                         *[
                             html.Button(
                                 id=btn_id,
-                                className="attack-pill",
+                                className=_initial_payload[20 + idx],
                                 n_clicks=0,
                                 title=tooltip,
                                 children=[
@@ -523,11 +638,12 @@ app.layout = html.Div(
                                     html.Span(target_tag, className="attack-pill-tag"),
                                 ],
                             )
-                            for btn_id, _kind, label, target_tag, tooltip in ATTACK_CONTROLS
+                            for idx, (btn_id, _kind, label, target_tag, tooltip) in enumerate(ATTACK_CONTROLS)
                         ],
                     ],
                 ),
                 html.Div(
+                    _initial_payload[19],
                     id="attack-state-label",
                     className="tabular-nums",
                     style={"fontSize": "0.8em", "fontWeight": "500", "color": TEXT_MUTED},
@@ -535,7 +651,7 @@ app.layout = html.Div(
             ],
         ),
         # Unified Lifecycle Stepper & Progress Track
-        html.Div(id="lifecycle-panel"),
+        html.Div(_initial_payload[18], id="lifecycle-panel"),
         # Real-Time KPI Cards
         html.Div(
             style={
@@ -545,15 +661,21 @@ app.layout = html.Div(
                 "marginBottom": "16px",
             },
             children=[
-                _kpi_card("TOTAL ACTIVE LOAD", "kpi-load", "Demand across 14 buses"),
-                _kpi_card("TOTAL GENERATION", "kpi-gen", "Slack + Gen dispatch"),
-                _kpi_card("REACTIVE POWER", "kpi-q-load", "Grid var consumption"),
-                _kpi_card("PEAK LINE LOADING", "kpi-line", "Congestion bottleneck"),
-                _kpi_card("TRANSFORMER TEMP", "kpi-trafo", "Thermal loading index"),
-                _integrity_kpi_card(),
+                _kpi_card("TOTAL ACTIVE LOAD", "kpi-load", "Demand across 14 buses", _initial_payload[6]),
+                _kpi_card("TOTAL GENERATION", "kpi-gen", "Slack + Gen dispatch", _initial_payload[7]),
+                _kpi_card("REACTIVE POWER", "kpi-q-load", "Grid var consumption", _initial_payload[8]),
+                _kpi_card("PEAK LINE LOADING", "kpi-line", "Congestion bottleneck", _initial_payload[9]),
+                _kpi_card("TRANSFORMER TEMP", "kpi-trafo", "Thermal loading index", _initial_payload[10]),
+                _integrity_kpi_card(
+                    _initial_payload[11],
+                    _initial_payload[12],
+                    _initial_payload[13],
+                    _initial_payload[14],
+                    _initial_payload[15],
+                ),
             ],
         ),
-        dcc.Interval(id="interval-component", interval=650, n_intervals=0),
+        dcc.Interval(id="interval-component", interval=1000, n_intervals=0),
         dcc.Store(id="action-event", data=0),
         # 6-Panel SCADA Dashboard Grid
         html.Div(
@@ -563,12 +685,12 @@ app.layout = html.Div(
                 "gap": "14px",
             },
             children=[
-                _graph_card("voltage-graph"),
-                _graph_card("power-graph"),
-                _graph_card("line-graph"),
-                _graph_card("trust-graph"),
-                _graph_card("residual-graph"),
-                _graph_card("rmse-graph"),
+                _graph_card("voltage-graph", _initial_payload[0]),
+                _graph_card("power-graph", _initial_payload[1]),
+                _graph_card("line-graph", _initial_payload[2]),
+                _graph_card("trust-graph", _initial_payload[3]),
+                _graph_card("residual-graph", _initial_payload[4]),
+                _graph_card("rmse-graph", _initial_payload[5]),
             ],
         ),
     ],
@@ -627,77 +749,7 @@ def handle_attack_trigger(
     ],
 )
 def update_dashboard(_n: int, _action_event: Any = None) -> tuple[Any, ...]:
-    snap = controller.step()
-
-    fig_v = build_voltage_figure(snap)
-    fig_p = build_power_figure(snap)
-    fig_l = build_line_flow_figure(snap)
-    fig_t = build_trust_figure(snap)
-    fig_r = build_residual_figure(snap)
-    fig_e = build_error_history_figure(snap)
-
-    min_trust = min(float(np.min(snap.bus_trust)), float(np.min(snap.line_trust)))
-    avg_trust = float(np.mean(snap.bus_trust))
-    trusted_buses = int(np.sum(snap.bus_trust >= 0.7))
-
-    if snap.stage in {LifecycleStage.ATTACK_DETECTED, LifecycleStage.THREAT_ANALYSIS}:
-        trust_txt = f"{min_trust:.2f}"
-        trust_color = RED
-        badge_txt = "Isolating"
-        badge_style = {"fontSize": "0.7em", "fontWeight": "600", "padding": "2px 8px", "borderRadius": "999px", "backgroundColor": "#fef2f2", "color": "#b91c1c", "border": "1px solid #fecaca"}
-        trust_sub = f"{trusted_buses}/14 buses trusted · WLS active"
-        state_lbl = "Attack active · Auto-recovery starts automatically"
-    elif snap.stage == LifecycleStage.RECOVERY_STARTED:
-        trust_txt = f"{min_trust:.2f}"
-        trust_color = AMBER
-        badge_txt = f"{snap.recovery_progress}%"
-        badge_style = {"fontSize": "0.7em", "fontWeight": "600", "padding": "2px 8px", "borderRadius": "999px", "backgroundColor": "#fffbeb", "color": "#b45309", "border": "1px solid #fde68a"}
-        trust_sub = f"{trusted_buses}/14 buses trusted · Restoring"
-        state_lbl = f"Mitigating attack · {snap.recovery_progress}% complete"
-    else:
-        trust_txt = f"{avg_trust:.2f}"
-        trust_color = GREEN
-        badge_txt = "Nominal"
-        badge_style = {"fontSize": "0.7em", "fontWeight": "600", "padding": "2px 8px", "borderRadius": "999px", "backgroundColor": "#f0fdf4", "color": "#15803d", "border": "1px solid #bbf7d0"}
-        trust_sub = f"{trusted_buses}/14 buses trusted"
-        state_lbl = "Click any attack scenario to test autonomous recovery"
-
-    banner_content, banner_style = _render_status_indicator(snap)
-    lifecycle_panel = _render_lifecycle_panel(snap)
-
-    if snap.stage == LifecycleStage.RECOVERY_STARTED:
-        active_cls = "attack-pill-recovering"
-    else:
-        active_cls = "attack-pill-active"
-
-    btn_classes = [
-        active_cls if kind in snap.active_attack_kinds else "attack-pill"
-        for _btn_id, kind, _label, _tag, _tip in ATTACK_CONTROLS
-    ]
-
-    return (
-        fig_v,
-        fig_p,
-        fig_l,
-        fig_t,
-        fig_r,
-        fig_e,
-        f"{snap.total_load_p:.1f} MW",
-        f"{snap.total_gen_p:.1f} MW",
-        f"{snap.total_load_q:.1f} MVAr",
-        f"{snap.peak_line_load:.1f}% (L{snap.peak_line_idx})",
-        f"{snap.trafo_temp:.1f} °C",
-        trust_txt,
-        {"fontSize": "1.52em", "fontWeight": "600", "color": trust_color, "marginTop": "5px", "letterSpacing": "-0.02em"},
-        badge_txt,
-        badge_style,
-        trust_sub,
-        banner_content,
-        banner_style,
-        lifecycle_panel,
-        state_lbl,
-        *btn_classes,
-    )
+    return _build_dashboard_payload(controller.step())
 
 
 def run_app() -> None:

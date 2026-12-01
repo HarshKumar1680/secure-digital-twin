@@ -25,6 +25,12 @@ dev = [
     "mypy>=1.7.0",
 ]
 
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"sgt.dashboard" = ["assets/*.css"]
+
 [tool.ruff]
 line-length = 88
 target-version = "py311"
