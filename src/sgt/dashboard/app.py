@@ -677,7 +677,7 @@ app.layout = html.Div(
                 ),
             ],
         ),
-        dcc.Interval(id="interval-component", interval=1500, n_intervals=0),
+        dcc.Interval(id="interval-component", interval=2000, n_intervals=0),
         # 6-Panel SCADA Dashboard Grid
         html.Div(
             style={
@@ -743,7 +743,9 @@ def update_dashboard(
     try:
         ctx_triggered = dash.callback_context.triggered
         if ctx_triggered:
-            triggered_id = str(ctx_triggered[0]["prop_id"].split(".")[0])
+            triggered_ids = [str(item["prop_id"].split(".")[0]) for item in ctx_triggered]
+            attack_hits = [tid for tid in triggered_ids if tid in _ATTACK_MAP]
+            triggered_id = attack_hits[0] if attack_hits else triggered_ids[0]
     except Exception:  # noqa: BLE001
         triggered_id = ""
 

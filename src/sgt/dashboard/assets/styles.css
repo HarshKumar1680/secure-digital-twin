@@ -113,6 +113,12 @@
     transition: all 0.16s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+.attack-pill span,
+.attack-pill-active span,
+.attack-pill-recovering span {
+    pointer-events: none;
+}
+
 .attack-pill:hover {
     background-color: #f8fafc;
     border-color: #94a3b8;

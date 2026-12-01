@@ -86,8 +86,8 @@ def test_dashboard_figures_and_callback_render() -> None:
         build_residual_figure(snap),
         build_error_history_figure(snap),
     ]
-    assert all(len(fig.data) >= 1 for fig in figs)
-    assert all(fig.layout.paper_bgcolor == "#ffffff" for fig in figs)
+    assert all(len(fig["data"]) >= 1 for fig in figs)
+    assert all(fig["layout"]["paper_bgcolor"] == "#ffffff" for fig in figs)
     assert app.layout is not None
 
     callback_output = update_dashboard(1)
@@ -109,25 +109,26 @@ def test_wsgi_server_and_health_endpoint() -> None:
 
     deps = client.get("/_dash-dependencies").get_json()
     cb = deps[0]
-    click_resp = client.post(
-        "/_dash-update-component",
-        json={
-            "output": cb["output"],
-            "outputs": [
-                {"id": o.split(".")[0], "property": o.split(".")[1]}
-                for o in cb["output"].strip(".").split("...")
-            ],
-            "inputs": [
-                {"id": "interval-component", "property": "n_intervals", "value": 1},
-                {"id": "btn-fdi", "property": "n_clicks", "value": 1},
-                {"id": "btn-p-fdi", "property": "n_clicks", "value": 0},
-                {"id": "btn-dos", "property": "n_clicks", "value": 0},
-                {"id": "btn-replay", "property": "n_clicks", "value": 0},
-                {"id": "btn-cmd", "property": "n_clicks", "value": 0},
-            ],
-            "changedPropIds": ["btn-fdi.n_clicks"],
-        },
-    )
-    assert click_resp.status_code == 200
-    click_data = click_resp.get_json()["response"]
-    assert click_data["kpi-trust-badge"]["children"] == "Isolating"
+    for btn_id in ["btn-fdi", "btn-p-fdi", "btn-dos", "btn-replay", "btn-cmd"]:
+        click_resp = client.post(
+            "/_dash-update-component",
+            json={
+                "output": cb["output"],
+                "outputs": [
+                    {"id": o.split(".")[0], "property": o.split(".")[1]}
+                    for o in cb["output"].strip(".").split("...")
+                ],
+                "inputs": [
+                    {"id": "interval-component", "property": "n_intervals", "value": 1},
+                    {"id": "btn-fdi", "property": "n_clicks", "value": 1 if btn_id == "btn-fdi" else 0},
+                    {"id": "btn-p-fdi", "property": "n_clicks", "value": 1 if btn_id == "btn-p-fdi" else 0},
+                    {"id": "btn-dos", "property": "n_clicks", "value": 1 if btn_id == "btn-dos" else 0},
+                    {"id": "btn-replay", "property": "n_clicks", "value": 1 if btn_id == "btn-replay" else 0},
+                    {"id": "btn-cmd", "property": "n_clicks", "value": 1 if btn_id == "btn-cmd" else 0},
+                ],
+                "changedPropIds": [f"{btn_id}.n_clicks"],
+            },
+        )
+        assert click_resp.status_code == 200
+        click_data = click_resp.get_json()["response"]
+        assert click_data["kpi-trust-badge"]["children"] == "Isolating"
