@@ -3,6 +3,7 @@ import warnings
 
 import numpy as np
 import pandapower as pp
+import pandas as pd
 from pandapower.estimation import estimate
 
 
@@ -14,8 +15,21 @@ class DigitalTwin:
 
     def __init__(self, base_net: pp.pandapowerNet) -> None:
         self.net = copy.deepcopy(base_net)
-        self.net.measurement.drop(self.net.measurement.index, inplace=True)
+        self._meas_columns = list(self.net.measurement.columns)
+        self.net.measurement = pd.DataFrame(columns=self._meas_columns)
         self.trafo_temp = np.full(len(self.net.trafo), 40.0)
+        self._has_warm_state = False
+
+        # Precompute static bus-to-position map for fast shunt reactive compensation.
+        self._shunt_entries: list[tuple[int, float]] = []
+        if len(self.net.shunt) > 0:
+            bus_lookup = {int(bus_id): pos for pos, bus_id in enumerate(self.net.bus.index)}
+            for _, row in self.net.shunt.iterrows():
+                if not bool(row.get("in_service", True)):
+                    continue
+                pos = bus_lookup.get(int(row["bus"]))
+                if pos is not None:
+                    self._shunt_entries.append((pos, float(row["q_mvar"]) * float(row.get("step", 1.0))))
 
     def _setup_measurements(
         self,
@@ -27,66 +41,36 @@ class DigitalTwin:
         Populate the measurement table with noisy state data for state estimation.
         Trust scores inflate standard deviation or isolate (remove) compromised measurements.
         """
-        self.net.measurement.drop(self.net.measurement.index, inplace=True)
-
         base_std_v = 0.001
         base_std_pq = 1.0
 
-        # Pandapower res_bus.q_mvar includes shunt Q, whereas state estimation expects pre-shunt bus Q.
         shunt_q = np.zeros(len(self.net.bus), dtype=float)
-        if len(self.net.shunt) > 0:
-            bus_lookup = {int(bus_id): pos for pos, bus_id in enumerate(self.net.bus.index)}
-            for _, row in self.net.shunt.iterrows():
-                if not bool(row.get("in_service", True)):
-                    continue
-                pos = bus_lookup.get(int(row["bus"]))
-                if pos is not None:
-                    vm_val = noisy_state["bus_vm_pu"][pos]
-                    vm_sq = float(vm_val * vm_val) if not np.isnan(vm_val) else 1.0
-                    shunt_q[pos] += float(row["q_mvar"]) * float(row.get("step", 1.0)) * vm_sq
+        for pos, q_nom in self._shunt_entries:
+            vm_val = noisy_state["bus_vm_pu"][pos]
+            vm_sq = float(vm_val * vm_val) if not np.isnan(vm_val) else 1.0
+            shunt_q[pos] += q_nom * vm_sq
+
+        rows: list[tuple[None, str, str, int, float, float, str | None]] = []
 
         for i, bus in enumerate(self.net.bus.index):
             trust = float(trust_scores[i]) if trust_scores is not None else 1.0
-
             if trust < 0.3:
                 continue
 
-            std_multiplier = 1.0
-            if trust < 0.7:
-                std_multiplier = 1.0 + 99.0 * ((0.7 - trust) / 0.4)
+            std_multiplier = 1.0 if trust >= 0.7 else 1.0 + 99.0 * ((0.7 - trust) / 0.4)
+            bus_id = int(bus)
 
             vm = noisy_state["bus_vm_pu"][i]
             if not np.isnan(vm):
-                pp.create_measurement(
-                    self.net,
-                    meas_type="v",
-                    element_type="bus",
-                    value=float(vm),
-                    std_dev=base_std_v * std_multiplier,
-                    element=bus,
-                )
+                rows.append((None, "v", "bus", bus_id, float(vm), base_std_v * std_multiplier, None))
 
             p_mw = noisy_state["bus_p_mw"][i]
             if not np.isnan(p_mw):
-                pp.create_measurement(
-                    self.net,
-                    meas_type="p",
-                    element_type="bus",
-                    value=float(p_mw),
-                    std_dev=base_std_pq * std_multiplier,
-                    element=bus,
-                )
+                rows.append((None, "p", "bus", bus_id, float(p_mw), base_std_pq * std_multiplier, None))
 
             q_mvar = noisy_state["bus_q_mvar"][i]
             if not np.isnan(q_mvar):
-                pp.create_measurement(
-                    self.net,
-                    meas_type="q",
-                    element_type="bus",
-                    value=float(q_mvar) - shunt_q[i],
-                    std_dev=base_std_pq * std_multiplier,
-                    element=bus,
-                )
+                rows.append((None, "q", "bus", bus_id, float(q_mvar) - shunt_q[i], base_std_pq * std_multiplier, None))
 
         # Line measurements preserve topological observability when bus RTUs are isolated.
         base_std_line = 0.5
@@ -100,15 +84,14 @@ class DigitalTwin:
                 line_multiplier = 1.0 if line_trust >= 0.7 else 1.0 + 99.0 * ((0.7 - line_trust) / 0.4)
                 val = noisy_state[key][i]
                 if not np.isnan(val):
-                    pp.create_measurement(
-                        self.net,
-                        meas_type=meas_type,
-                        element_type="line",
-                        value=float(val),
-                        std_dev=base_std_line * line_multiplier,
-                        element=line,
-                        side="from",
-                    )
+                    rows.append((None, meas_type, "line", int(line), float(val), base_std_line * line_multiplier, "from"))
+
+        df = pd.DataFrame(rows, columns=self._meas_columns)
+        if not df.empty:
+            df["element"] = df["element"].astype(np.uint32)
+            df["value"] = df["value"].astype(float)
+            df["std_dev"] = df["std_dev"].astype(float)
+        self.net.measurement = df
 
     def update(
         self,
@@ -118,13 +101,21 @@ class DigitalTwin:
     ) -> bool:
         """Run WLS state estimation using sensor readings and dynamic trust weights."""
         self._setup_measurements(noisy_state, trust_scores, line_trust_scores)
+        init_mode = "results" if self._has_warm_state else "flat"
         try:
             with warnings.catch_warnings():
                 warnings.filterwarnings("ignore", module=r"pandapower\..*")
-                result = estimate(self.net, init="flat")
+                result = estimate(self.net, init=init_mode)
 
             success = bool(result.get("success", False)) if isinstance(result, dict) else bool(result)
+            if not success and init_mode == "results":
+                with warnings.catch_warnings():
+                    warnings.filterwarnings("ignore", module=r"pandapower\..*")
+                    result = estimate(self.net, init="flat")
+                success = bool(result.get("success", False)) if isinstance(result, dict) else bool(result)
+
             if success:
+                self._has_warm_state = True
                 loading = self.net.res_trafo_est.loading_percent.values.copy()
                 loading[np.isnan(loading)] = 0.0
                 target_temp = 40.0 + loading * 0.5
@@ -132,6 +123,7 @@ class DigitalTwin:
 
             return success
         except Exception:  # noqa: BLE001
+            self._has_warm_state = False
             return False
 
     def get_estimated_state(self) -> dict[str, np.ndarray]:

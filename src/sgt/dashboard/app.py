@@ -4,6 +4,8 @@ Minimal light-theme operations dashboard with autonomous attack detection,
 trust-weighted WLS recovery, and smooth restoration back to a healthy state.
 """
 import os
+import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -675,8 +677,7 @@ app.layout = html.Div(
                 ),
             ],
         ),
-        dcc.Interval(id="interval-component", interval=1000, n_intervals=0),
-        dcc.Store(id="action-event", data=0),
+        dcc.Interval(id="interval-component", interval=1500, n_intervals=0),
         # 6-Panel SCADA Dashboard Grid
         html.Div(
             style={
@@ -697,26 +698,9 @@ app.layout = html.Div(
 )
 
 
-@app.callback(
-    Output("action-event", "data"),
-    [Input(btn_id, "n_clicks") for btn_id, _kind, _label, _tag, _tip in ATTACK_CONTROLS],
-    prevent_initial_call=True,
-)
-def handle_attack_trigger(
-    fdi: int,
-    pfdi: int,
-    dos: int,
-    replay: int,
-    cmd: int,
-) -> int:
-    ctx = dash.callback_context
-    if not ctx.triggered:
-        return 0
-    button_id = str(ctx.triggered[0]["prop_id"].split(".")[0])
-    attack_map = {btn_id: kind for btn_id, kind, _label, _tag, _tip in ATTACK_CONTROLS}
-    if button_id in attack_map:
-        controller.trigger_attack(attack_map[button_id])
-    return fdi + pfdi + dos + replay + cmd
+_ui_lock = threading.Lock()
+_last_step_ts = 0.0
+_ATTACK_MAP = {btn_id: kind for btn_id, kind, _label, _tag, _tip in ATTACK_CONTROLS}
 
 
 @app.callback(
@@ -745,11 +729,47 @@ def handle_attack_trigger(
     ],
     [
         Input("interval-component", "n_intervals"),
-        Input("action-event", "data"),
+        *[Input(btn_id, "n_clicks") for btn_id, _kind, _label, _tag, _tip in ATTACK_CONTROLS],
     ],
+    prevent_initial_call=True,
 )
-def update_dashboard(_n: int, _action_event: Any = None) -> tuple[Any, ...]:
-    return _build_dashboard_payload(controller.step())
+def update_dashboard(
+    _n: int,
+    *_clicks: int,
+) -> tuple[Any, ...]:
+    global _last_step_ts
+
+    triggered_id = ""
+    try:
+        ctx_triggered = dash.callback_context.triggered
+        if ctx_triggered:
+            triggered_id = str(ctx_triggered[0]["prop_id"].split(".")[0])
+    except Exception:  # noqa: BLE001
+        triggered_id = ""
+
+    if triggered_id in _ATTACK_MAP:
+        with _ui_lock:
+            controller.trigger_attack(_ATTACK_MAP[triggered_id])
+            payload = _build_dashboard_payload(controller.step())
+            _last_step_ts = time.monotonic()
+            return payload
+
+    if triggered_id == "interval-component":
+        if not _ui_lock.acquire(blocking=False):
+            return (dash.no_update,) * 25
+        try:
+            if time.monotonic() - _last_step_ts < 0.7:
+                return (dash.no_update,) * 25
+            payload = _build_dashboard_payload(controller.step())
+            _last_step_ts = time.monotonic()
+            return payload
+        finally:
+            _ui_lock.release()
+
+    with _ui_lock:
+        payload = _build_dashboard_payload(controller.step())
+        _last_step_ts = time.monotonic()
+        return payload
 
 
 def run_app() -> None:

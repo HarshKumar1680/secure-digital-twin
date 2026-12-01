@@ -9,6 +9,7 @@ description = "Trust-Aware Secure Digital Twin Framework for Smart Power Grid"
 requires-python = ">=3.11"
 dependencies = [
     "pandapower>=2.14.0",
+    "pandas>=2.0.0",
     "numpy>=1.24.0",
     "scikit-learn>=1.3.0",
     "dash>=2.14.0",
