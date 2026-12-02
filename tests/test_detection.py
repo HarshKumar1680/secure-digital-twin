@@ -10,6 +10,8 @@ from sgt.detection.models import IsoForestDetector
 def test_feature_extraction() -> None:
     net = pn.case14()
     extractor = FeatureExtractor(net)
+    assert 6 in extractor.neighbors[7]
+    assert 7 in extractor.neighbors[6]
 
     state = {
         "bus_vm_pu": np.ones(14),

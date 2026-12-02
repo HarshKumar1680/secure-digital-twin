@@ -93,6 +93,12 @@ class DigitalTwin:
             df["std_dev"] = df["std_dev"].astype(float)
         self.net.measurement = df
 
+    def _run_estimate(self, init_mode: str) -> bool:
+        with warnings.catch_warnings():
+            warnings.filterwarnings("ignore", module=r"pandapower\..*")
+            result = estimate(self.net, init=init_mode)
+        return bool(result.get("success", False)) if isinstance(result, dict) else bool(result)
+
     def update(
         self,
         noisy_state: dict[str, np.ndarray],
@@ -101,30 +107,29 @@ class DigitalTwin:
     ) -> bool:
         """Run WLS state estimation using sensor readings and dynamic trust weights."""
         self._setup_measurements(noisy_state, trust_scores, line_trust_scores)
-        init_mode = "results" if self._has_warm_state else "flat"
-        try:
-            with warnings.catch_warnings():
-                warnings.filterwarnings("ignore", module=r"pandapower\..*")
-                result = estimate(self.net, init=init_mode)
 
-            success = bool(result.get("success", False)) if isinstance(result, dict) else bool(result)
-            if not success and init_mode == "results":
-                with warnings.catch_warnings():
-                    warnings.filterwarnings("ignore", module=r"pandapower\..*")
-                    result = estimate(self.net, init="flat")
-                success = bool(result.get("success", False)) if isinstance(result, dict) else bool(result)
+        success = False
+        if self._has_warm_state:
+            try:
+                success = self._run_estimate("results")
+            except Exception:  # noqa: BLE001
+                success = False
 
-            if success:
-                self._has_warm_state = True
-                loading = self.net.res_trafo_est.loading_percent.values.copy()
-                loading[np.isnan(loading)] = 0.0
-                target_temp = 40.0 + loading * 0.5
-                self.trafo_temp = 0.9 * self.trafo_temp + 0.1 * target_temp
+        if not success:
+            try:
+                success = self._run_estimate("flat")
+            except Exception:  # noqa: BLE001
+                self._has_warm_state = False
+                return False
 
-            return success
-        except Exception:  # noqa: BLE001
-            self._has_warm_state = False
-            return False
+        if success:
+            self._has_warm_state = True
+            loading = self.net.res_trafo_est.loading_percent.values.copy()
+            loading[np.isnan(loading)] = 0.0
+            target_temp = 40.0 + loading * 0.5
+            self.trafo_temp = 0.9 * self.trafo_temp + 0.1 * target_temp
+
+        return success
 
     def get_estimated_state(self) -> dict[str, np.ndarray]:
         """Return the estimated state including voltages, power flows, and thermal conditions."""

@@ -16,8 +16,11 @@ class FeatureExtractor:
         for bus in self.net.bus.index:
             lines = self.net.line[(self.net.line.from_bus == bus) | (self.net.line.to_bus == bus)]
             connected = set(lines.from_bus) | set(lines.to_bus)
+            if len(self.net.trafo) > 0:
+                trafos = self.net.trafo[(self.net.trafo.hv_bus == bus) | (self.net.trafo.lv_bus == bus)]
+                connected |= set(trafos.hv_bus) | set(trafos.lv_bus)
             connected.discard(bus)
-            self.neighbors[bus] = list(connected)
+            self.neighbors[int(bus)] = sorted(int(n) for n in connected)
 
     def extract(self, current_state: dict[str, np.ndarray], residuals: dict[str, np.ndarray]) -> np.ndarray:
         """
