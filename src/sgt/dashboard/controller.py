@@ -1,5 +1,6 @@
 import threading
 from dataclasses import dataclass
+from datetime import datetime
 from enum import StrEnum
 
 import numpy as np
@@ -35,6 +36,22 @@ ATTACK_DURATION = 999_999
 AUTO_RECOVER_AFTER_ATTACK_TICKS = 5
 RECOVERY_TOTAL_STEPS = 10
 RECOVERY_COMPLETE_HOLD_TICKS = 2
+MAX_LOG_ENTRIES = 40
+
+INTENSITY_PROFILES: dict[str, dict[str, float]] = {
+    "low": {"v_mag": 0.12, "p_mag": 0.45, "replay_v": 0.96, "replay_p": 28.0},
+    "medium": {"v_mag": 0.60, "p_mag": 0.90, "replay_v": 0.91, "replay_p": 36.0},
+    "severe": {"v_mag": 2.00, "p_mag": 1.50, "replay_v": 0.88, "replay_p": 45.0},
+}
+
+
+@dataclass
+class EventLogEntry:
+    """Timestamped audit log entry for security and mitigation telemetry."""
+
+    timestamp: str
+    level: str
+    message: str
 
 
 @dataclass
@@ -66,6 +83,7 @@ class DashboardSnapshot:
     history_time: list[int]
     history_scada_error: list[float]
     history_twin_error: list[float]
+    event_log: list[EventLogEntry]
 
 
 class DashboardController:
@@ -75,6 +93,7 @@ class DashboardController:
     """
 
     HISTORY_LENGTH = 60
+    INITIAL_BASELINE_STEPS = 15
 
     def __init__(self, case_name: str = "case14", seed: int = 42) -> None:
         self._lock = threading.Lock()
@@ -87,6 +106,12 @@ class DashboardController:
         """Reset grid, telemetry, trust engine, and lifecycle state to healthy baseline."""
         with self._lock:
             self._reset_unlocked()
+
+    def _log(self, level: str, message: str) -> None:
+        ts = datetime.now().strftime("%H:%M:%S")
+        self.event_log.insert(0, EventLogEntry(timestamp=ts, level=level, message=message))
+        if len(self.event_log) > MAX_LOG_ENTRIES:
+            self.event_log.pop()
 
     def _reset_unlocked(self) -> None:
         self.grid = GridSim(self.case_name)
@@ -118,6 +143,8 @@ class DashboardController:
         self.recovery_step = 0
         self.completed_hold_ticks = 0
         self.active_attack_kinds: list[str] = []
+        self._logged_isolation = False
+        self.event_log: list[EventLogEntry] = []
 
         self.last_clean_state: dict[str, np.ndarray] = {}
         self.last_trusted_est: dict[str, np.ndarray] = {}
@@ -128,13 +155,28 @@ class DashboardController:
         self.history_scada_error: list[float] = []
         self.history_twin_error: list[float] = []
 
-        self.grid.step(np.ones(self.grid.get_num_loads()))
-        true_state = self.grid.get_state()
-        noisy = self.sensors.read_measurements(true_state)
-        self.twin.update(noisy)
-        self.last_clean_state = {k: v.copy() for k, v in noisy.items()}
-        self.last_trusted_est = self.twin.get_estimated_state()
-        self.prev_raw_vm = noisy["bus_vm_pu"].copy()
+        # Seed a rolling nominal baseline so the RMSE time-series chart is live at startup.
+        for _ in range(self.INITIAL_BASELINE_STEPS):
+            self.time_step += 1
+            load_mult = 1.0 + 0.05 * np.sin(self.time_step / 6.0)
+            self.grid.step(np.ones(self.grid.get_num_loads()) * load_mult)
+            true_state = self.grid.get_state()
+            noisy = self.sensors.read_measurements(true_state)
+            self.twin.update(noisy)
+            est_state = self.twin.get_estimated_state()
+
+            self.last_clean_state = {k: v.copy() for k, v in noisy.items()}
+            self.last_trusted_est = {k: v.copy() for k, v in est_state.items()}
+            self.prev_raw_vm = noisy["bus_vm_pu"].copy()
+
+            scada_comp, twin_comp, _scada_v, _twin_v = self._compute_rmse(
+                true_state, noisy, est_state
+            )
+            self.history_time.append(self.time_step)
+            self.history_scada_error.append(scada_comp)
+            self.history_twin_error.append(twin_comp)
+
+        self._log("INFO", "IEEE 14-bus Digital Twin synchronized — 14/14 RTUs nominal.")
 
     def _has_attack_type(self, attack_cls: type[BaseAttack], target_key: str | None = None) -> bool:
         for attack in self.attacker.attacks:
@@ -143,60 +185,71 @@ class DashboardController:
                     return True
         return False
 
-    def trigger_attack(self, kind: str) -> None:
+    def trigger_attack(self, kind: str, intensity: str = "severe") -> None:
         """
-        Inject a cyber-attack vector. The dashboard automatically detects, isolates,
-        recovers, and restores the grid back to a healthy state without manual intervention.
+        Inject a cyber-attack vector at the given intensity ('low', 'medium', 'severe').
+        The dashboard automatically detects, isolates, recovers, and restores the grid.
         """
         with self._lock:
-            self._trigger_attack_unlocked(kind)
+            self._trigger_attack_unlocked(kind, intensity)
 
-    def _trigger_attack_unlocked(self, kind: str) -> None:
+    def _trigger_attack_unlocked(self, kind: str, intensity: str = "severe") -> None:
+        level = intensity if intensity in INTENSITY_PROFILES else "severe"
+        profile = INTENSITY_PROFILES[level]
         t = self.time_step
+
         if kind == "voltage_fdi" and not self._has_attack_type(FDIAttack, "bus_vm_pu"):
             self.attacker.add_attack(
                 FDIAttack(
                     start_time=t,
                     duration=ATTACK_DURATION,
                     targets={"bus_vm_pu": [2, 3]},
-                    magnitude=2.0,
+                    magnitude=profile["v_mag"],
                 )
             )
+            self._log("SIMULATE", f"Voltage FDI ({level.upper()}) injected on Bus 2, 3.")
         elif kind == "power_fdi" and not self._has_attack_type(FDIAttack, "bus_p_mw"):
             self.attacker.add_attack(
                 FDIAttack(
                     start_time=t,
                     duration=ATTACK_DURATION,
                     targets={"bus_p_mw": [2]},
-                    magnitude=1.5,
+                    magnitude=profile["p_mag"],
                 )
             )
+            self._log("SIMULATE", f"Power FDI ({level.upper()}) injected on Bus 2.")
         elif kind == "dos" and not self._has_attack_type(DoSAttack):
+            targets = [4] if level == "low" else [4, 5]
             self.attacker.add_attack(
                 DoSAttack(
                     start_time=t,
                     duration=ATTACK_DURATION,
-                    targets={"bus_vm_pu": [4, 5], "bus_p_mw": [4, 5]},
+                    targets={"bus_vm_pu": targets, "bus_p_mw": targets},
                 )
             )
+            bus_str = ", ".join(str(b) for b in targets)
+            self._log("SIMULATE", f"DoS Dropout ({level.upper()}) active on Bus {bus_str}.")
         elif kind == "replay" and not self._has_attack_type(ReplayAttack):
+            targets = [6] if level == "low" else [6, 9]
             replay_buf = {k: v.copy() for k, v in self.last_clean_state.items()}
             if "bus_vm_pu" in replay_buf:
                 replay_buf["bus_vm_pu"] = replay_buf["bus_vm_pu"].copy()
-                replay_buf["bus_vm_pu"][6] = 0.88
-                replay_buf["bus_vm_pu"][9] = 0.90
+                for idx, bus in enumerate(targets):
+                    replay_buf["bus_vm_pu"][bus] = profile["replay_v"] + (0.02 * idx)
             if "bus_p_mw" in replay_buf:
                 replay_buf["bus_p_mw"] = replay_buf["bus_p_mw"].copy()
-                replay_buf["bus_p_mw"][6] = 45.0
-                replay_buf["bus_p_mw"][9] = 52.0
+                for idx, bus in enumerate(targets):
+                    replay_buf["bus_p_mw"][bus] = profile["replay_p"] + (7.0 * idx)
             self.attacker.add_attack(
                 ReplayAttack(
                     start_time=t,
                     duration=ATTACK_DURATION,
-                    targets={"bus_vm_pu": [6, 9], "bus_p_mw": [6, 9]},
+                    targets={"bus_vm_pu": targets, "bus_p_mw": targets},
                     replay_buffer=replay_buf,
                 )
             )
+            bus_str = ", ".join(str(b) for b in targets)
+            self._log("SIMULATE", f"Replay Attack ({level.upper()}) freezing Bus {bus_str}.")
         elif kind == "command" and not self._has_attack_type(CommandInjection):
             self.attacker.add_attack(
                 CommandInjection(
@@ -205,6 +258,7 @@ class DashboardController:
                     line_idx=1,
                 )
             )
+            self._log("SIMULATE", f"Command Spoofing ({level.upper()}) tripped Line L1.")
 
         if kind not in self.active_attack_kinds:
             self.active_attack_kinds.append(kind)
@@ -218,8 +272,34 @@ class DashboardController:
             self.recovery_step = 0
             self.completed_hold_ticks = 0
             self.attack_ticks = 0
+            self._logged_isolation = False
         elif self.stage == LifecycleStage.THREAT_ANALYSIS:
             self.attack_ticks = 0
+
+    @staticmethod
+    def _compute_rmse(
+        true_state: dict[str, np.ndarray],
+        perceived_state: dict[str, np.ndarray],
+        est_state: dict[str, np.ndarray],
+    ) -> tuple[float, float, float, float]:
+        safe_v = np.nan_to_num(perceived_state["bus_vm_pu"], nan=0.0)
+        safe_p = np.nan_to_num(perceived_state.get("bus_p_mw", np.zeros(14)), nan=0.0)
+        safe_line_p = np.nan_to_num(
+            perceived_state.get("line_p_mw", np.zeros(len(true_state["line_p_mw"]))),
+            nan=0.0,
+        )
+
+        scada_v_rmse = float(np.sqrt(np.mean((safe_v - true_state["bus_vm_pu"]) ** 2)))
+        twin_v_rmse = float(np.sqrt(np.mean((est_state["bus_vm_pu"] - true_state["bus_vm_pu"]) ** 2)))
+
+        scada_p_rmse = float(np.sqrt(np.mean((safe_p - true_state["bus_p_mw"]) ** 2))) / 100.0
+        twin_p_rmse = float(np.sqrt(np.mean((est_state["bus_p_mw"] - true_state["bus_p_mw"]) ** 2))) / 100.0
+        scada_line_rmse = float(np.sqrt(np.mean((safe_line_p - true_state["line_p_mw"]) ** 2))) / 100.0
+        twin_line_rmse = float(np.sqrt(np.mean((est_state["line_p_mw"] - true_state["line_p_mw"]) ** 2))) / 100.0
+
+        scada_comp = float(np.sqrt(scada_v_rmse**2 + scada_p_rmse**2 + scada_line_rmse**2))
+        twin_comp = float(np.sqrt(twin_v_rmse**2 + twin_p_rmse**2 + twin_line_rmse**2))
+        return scada_comp, twin_comp, scada_v_rmse, twin_v_rmse
 
     def _detect_anomalies(
         self,
@@ -317,22 +397,30 @@ class DashboardController:
         bus_trust: np.ndarray,
         line_suspicion: np.ndarray,
         line_trust: np.ndarray,
+        detected_labels: list[str],
     ) -> tuple[int, str]:
         """Advance the autonomous lifecycle state machine and return (progress_pct, label)."""
         active_anomaly = bool(np.any(bus_suspicion > 0.5) or np.any(line_suspicion > 0.5))
         trust_degraded = bool(np.min(bus_trust) < 0.7 or np.min(line_trust) < 0.7)
+
+        compromised_buses = [i for i in range(len(bus_trust)) if bus_suspicion[i] > 0.5 or bus_trust[i] < 0.7]
+        isolated_buses = [i for i in range(len(bus_trust)) if bus_trust[i] < 0.3]
+        isolated_lines = [i for i in range(len(line_trust)) if line_trust[i] < 0.3]
 
         if self.stage == LifecycleStage.RECOVERY_STARTED:
             if active_anomaly and self.recovery_step >= 3:
                 self.stage = LifecycleStage.ATTACK_DETECTED
                 self.attack_ticks = 1
                 self.recovery_step = 0
+                self._logged_isolation = False
+                self._log("ALERT", "New anomaly detected during recovery — restarting threat isolation.")
                 return 0, "New anomaly detected — restarting threat isolation."
 
             self.recovery_step += 1
             if self.recovery_step == 3:
                 self.attacker.attacks.clear()
                 self.static_vm_counts.fill(0)
+                self._log("RECOVERY", "Attack vector neutralized — sanitized telemetry streaming.")
 
             progress = min(100, int((self.recovery_step / RECOVERY_TOTAL_STEPS) * 100))
 
@@ -353,6 +441,8 @@ class DashboardController:
                 self.stage = LifecycleStage.RECOVERY_COMPLETED
                 self.completed_hold_ticks = 0
                 self.active_attack_kinds.clear()
+                self._logged_isolation = False
+                self._log("RESTORED", "Recovery completed — WLS state verified and all RTUs trusted.")
                 return 100, "Recovery completed — all 14 substation sensors verified."
             if self.recovery_step >= RECOVERY_TOTAL_STEPS and not trust_ready:
                 progress = 95
@@ -362,6 +452,7 @@ class DashboardController:
             if active_anomaly:
                 self.stage = LifecycleStage.ATTACK_DETECTED
                 self.attack_ticks = 1
+                self._log("ALERT", "New anomaly detected — entering threat response.")
                 return 0, "Anomaly detected — entering threat response."
             self.completed_hold_ticks += 1
             if self.completed_hold_ticks >= RECOVERY_COMPLETE_HOLD_TICKS:
@@ -372,17 +463,41 @@ class DashboardController:
             self.attack_ticks += 1
             if self.attack_ticks == 1:
                 self.stage = LifecycleStage.ATTACK_DETECTED
+                target_desc = (
+                    f"Bus {', '.join(str(b) for b in compromised_buses)}"
+                    if compromised_buses
+                    else "Transmission Line"
+                )
+                kind_desc = ", ".join(detected_labels) if detected_labels else "Residual breach"
+                self._log("ALERT", f"{kind_desc} detected on {target_desc} (Residual > 1.0).")
                 return 0, "Anomalous telemetry detected — isolating compromised sensors."
+            if not self._logged_isolation and (isolated_buses or isolated_lines):
+                self._logged_isolation = True
+                if isolated_buses:
+                    b_list = ", ".join(str(b) for b in isolated_buses)
+                    min_t = float(min(bus_trust[b] for b in isolated_buses))
+                    self._log(
+                        "MITIGATION",
+                        f"Bus {b_list} trust dropped to {min_t:.2f} — RTU isolated; WLS reconstructing state.",
+                    )
+                if isolated_lines:
+                    l_list = ", ".join(f"L{i}" for i in isolated_lines)
+                    self._log(
+                        "MITIGATION",
+                        f"Line {l_list} telemetry isolated — power flow inferred from bus states.",
+                    )
             if self.attack_ticks >= AUTO_RECOVER_AFTER_ATTACK_TICKS:
                 self.stage = LifecycleStage.RECOVERY_STARTED
                 self.recovery_step = 0
                 self.completed_hold_ticks = 0
+                self._log("RECOVERY", "Autonomous recovery started — initiating multi-stage restoration.")
                 return 0, "Threat isolated — initiating autonomous recovery."
             self.stage = LifecycleStage.THREAT_ANALYSIS
             return 0, "Threat analysis active — Trust-Weighted WLS preserving grid state."
 
         self.attack_ticks = 0
         self.active_attack_kinds.clear()
+        self._logged_isolation = False
         if self.stage in {LifecycleStage.ATTACK_DETECTED, LifecycleStage.THREAT_ANALYSIS}:
             self.stage = LifecycleStage.HEALTHY_RESTORED
         elif self.stage not in {LifecycleStage.NORMAL, LifecycleStage.HEALTHY_RESTORED}:
@@ -400,7 +515,6 @@ class DashboardController:
     def _step_unlocked(self) -> DashboardSnapshot:
         self.time_step += 1
 
-        # Clear active simulated attack prior to telemetry polling on recovery Phase 2 entry.
         if self.stage == LifecycleStage.RECOVERY_STARTED and self.recovery_step == 2:
             self.attacker.attacks.clear()
             self.static_vm_counts.fill(0)
@@ -442,30 +556,21 @@ class DashboardController:
             bus_trust,
             line_suspicion,
             line_trust,
+            detected_labels,
         )
 
         safe_v = np.nan_to_num(perceived_state["bus_vm_pu"], nan=0.0)
         safe_p = np.nan_to_num(perceived_state.get("bus_p_mw", np.zeros(14)), nan=0.0)
-        safe_line_p = np.nan_to_num(perceived_state.get("line_p_mw", np.zeros(len(line_trust))), nan=0.0)
         v_residual = np.abs(safe_v - est_state["bus_vm_pu"])
         p_residual = np.abs(safe_p - est_state["bus_p_mw"])
 
-        scada_rmse = float(np.sqrt(np.mean((safe_v - true_state["bus_vm_pu"]) ** 2)))
-        twin_rmse = float(
-            np.sqrt(np.mean((est_state["bus_vm_pu"] - true_state["bus_vm_pu"]) ** 2))
+        scada_comp, twin_comp, _scada_v, twin_v_rmse = self._compute_rmse(
+            true_state, perceived_state, est_state
         )
 
-        scada_p_rmse = float(np.sqrt(np.mean((safe_p - true_state["bus_p_mw"]) ** 2))) / 100.0
-        twin_p_rmse = float(np.sqrt(np.mean((est_state["bus_p_mw"] - true_state["bus_p_mw"]) ** 2))) / 100.0
-        scada_line_rmse = float(np.sqrt(np.mean((safe_line_p - true_state["line_p_mw"]) ** 2))) / 100.0
-        twin_line_rmse = float(np.sqrt(np.mean((est_state["line_p_mw"] - true_state["line_p_mw"]) ** 2))) / 100.0
-
-        scada_composite = float(np.sqrt(scada_rmse**2 + scada_p_rmse**2 + scada_line_rmse**2))
-        twin_composite = float(np.sqrt(twin_rmse**2 + twin_p_rmse**2 + twin_line_rmse**2))
-
         self.history_time.append(self.time_step)
-        self.history_scada_error.append(scada_composite)
-        self.history_twin_error.append(twin_composite)
+        self.history_scada_error.append(scada_comp)
+        self.history_twin_error.append(twin_comp)
         if len(self.history_time) > self.HISTORY_LENGTH:
             self.history_time.pop(0)
             self.history_scada_error.pop(0)
@@ -502,9 +607,10 @@ class DashboardController:
             peak_line_load=peak_line_load,
             peak_line_idx=peak_line_idx,
             trafo_temp=trafo_temp,
-            scada_rmse=scada_rmse,
-            twin_rmse=twin_rmse,
+            scada_rmse=scada_comp,
+            twin_rmse=twin_v_rmse,
             history_time=list(self.history_time),
             history_scada_error=list(self.history_scada_error),
             history_twin_error=list(self.history_twin_error),
+            event_log=list(self.event_log),
         )

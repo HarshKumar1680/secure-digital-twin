@@ -3,6 +3,24 @@
 ## Overview
 This repository implements a focused, presentation-ready **Trust-Aware Secure Digital Twin** for Cyber-Physical Power Systems (IEEE 14-bus AC grid). It protects grid state estimation against False Data Injection (FDI), Denial of Service (DoS), Replay, and Command Spoofing attacks through automatic detection, dynamic trust scoring, and Trust-Weighted WLS recovery.
 
+## Live Demo
+
+[![Live on Render](https://img.shields.io/badge/Live%20Demo-Render-46E3B7?style=for-the-badge&logo=render&logoColor=white)](https://secure-digital-twin.onrender.com)
+
+**Launch the Live SCADA Dashboard:** [https://secure-digital-twin.onrender.com](https://secure-digital-twin.onrender.com)
+
+> **Note:** Hosted on Render's free tier — the service spins down after inactivity, so initial load may take **30–50 seconds** to wake up.
+
+## Dashboard Preview
+
+### Grid Overview, Attack Simulation & Defense Lifecycle
+![Grid Overview, Attack Simulation & Defense Lifecycle](assets/dashboard-overview.png)
+*Interactive IEEE 14-bus grid topology health map, cyber-attack simulation & intensity controls, reactive KPIs, the 5-step autonomous defense lifecycle strip, and the live SOC security event log.*
+
+### Transmission Line Power Flows, Sensor Trust Scores & Residual Diagnostics
+![Transmission Line Power Flows, Sensor Trust Scores & Residual Diagnostics](assets/dashboard-telemetry.png)
+*Real-time transmission line power flows, per-bus sensor trust scores, Kirchhoff physical consistency residuals, and SCADA vs. Digital Twin composite RMSE comparisons.*
+
 ## Core Architecture
 The framework executes a closed-loop pipeline via `SecureDigitalTwinOrchestrator` and the live dashboard `DashboardController`:
 1. **Grid Simulation (`pandapower`)**: Solves non-linear AC power flow on the IEEE 14-bus transmission network.
