@@ -3,6 +3,7 @@ import numpy as np
 from sgt.attacks.simulator import AttackSimulator
 from sgt.detection.features import FeatureExtractor
 from sgt.detection.models import DetectionModel
+from sgt.detection.physics import TelemetryCheck
 from sgt.grid.sim import GridSim
 from sgt.sensors.models import SensorNetwork
 from sgt.trust.engine import TrustEngine
@@ -32,6 +33,9 @@ class SecureDigitalTwinOrchestrator:
         self.trust = trust_engine
         self.extractor = feature_extractor
         
+        self.telemetry_check = TelemetryCheck(trust_engine.num_sensors)
+        self.trusted_estimate: dict[str, np.ndarray] | None = None
+
         self.time_step = 0
 
     def step(self, load_multiplier: np.ndarray) -> dict[str, np.ndarray | dict[str, np.ndarray]]:
@@ -48,33 +52,31 @@ class SecureDigitalTwinOrchestrator:
         # 3. Communication / Attack Layer
         attacked_state, labels = self.attacker.apply_attacks(self.time_step, noisy_state)
         
-        # 4. Preliminary Digital Twin Update (to get residuals)
-        # In a real scenario, state estimation is run before trust isolation to get residuals,
-        # or residuals are computed from the previous step's trusted state.
-        self.twin.update(attacked_state)
-        residuals = self.twin.get_residuals(attacked_state)
-        
-        # 5. AI Detection Layer
-        features = self.extractor.extract(attacked_state, residuals)
-        # Assuming the model returns a binary 1D array of predictions per sensor (e.g., bus)
-        ai_preds = self.detector.predict(features)
-        ai_confidence = ai_preds.astype(float) # Simplification: 1.0 or 0.0
-        
+        # 4. Reference state: the last estimate made without suspicious sensors
+        if self.trusted_estimate is None:
+            self.twin.update(attacked_state)
+            self.trusted_estimate = self.twin.get_estimated_state()
+        reference = self.trusted_estimate
+
+        # 5. Detection Layer: physics checks and the AI model
+        findings = self.telemetry_check.check(attacked_state, reference)
+        safe_vm = np.nan_to_num(attacked_state["bus_vm_pu"], nan=0.0)
+        features = self.extractor.extract(
+            attacked_state, {"bus_vm_pu": np.abs(safe_vm - reference["bus_vm_pu"])}
+        )
+        ai_confidence = self.detector.predict(features).astype(float)
+
         # 6. Trust Engine Update
-        # Derive dummy metrics for temporal and spatial consistency (to be fully modeled if needed)
-        temporal_cons = np.ones(self.trust.num_sensors)
-        spatial_cons = np.ones(self.trust.num_sensors)
-        
-        res_vm = residuals.get("bus_vm_pu", np.zeros(self.trust.num_sensors))
-        norm_res = np.clip(res_vm / 0.1, 0.0, 1.0) # Normalize residuals assuming >0.1 is bad
-        
-        trust_scores = self.trust.update(ai_confidence, norm_res, temporal_cons, spatial_cons)
+        consistency = np.where(findings.flagged, 0.0, 1.0)
+        trust_scores = self.trust.update(ai_confidence, findings.severity, consistency, consistency)
         sensor_states = self.trust.get_sensor_states()
         
         # 7. Final State Estimation (Action / Recovery phase)
-        # Down-weight and isolate untrusted sensors before final reconciliation
-        self.twin.update(attacked_state, trust_scores)
-        
+        # Down-weight untrusted sensors, and leave out readings that failed a physics check
+        # at once, so an attack cannot change the reference before trust has dropped.
+        if self.twin.update(attacked_state, np.where(findings.flagged, 0.0, trust_scores)):
+            self.trusted_estimate = self.twin.get_estimated_state()
+
         self.time_step += 1
         
         return {

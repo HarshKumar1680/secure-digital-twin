@@ -15,6 +15,7 @@ from sgt.attacks.models import (
 from sgt.attacks.simulator import AttackSimulator
 from sgt.detection.baseline import train_baseline_detector
 from sgt.detection.features import FeatureExtractor
+from sgt.detection.physics import TelemetryCheck
 from sgt.grid.sim import GridSim
 from sgt.sensors.models import SensorNetwork
 from sgt.trust.engine import TrustEngine
@@ -148,8 +149,7 @@ class DashboardController:
 
         self.last_clean_state: dict[str, np.ndarray] = {}
         self.last_trusted_est: dict[str, np.ndarray] = {}
-        self.prev_raw_vm: np.ndarray | None = None
-        self.static_vm_counts = np.zeros(num_buses, dtype=int)
+        self.telemetry_check = TelemetryCheck(num_buses)
 
         self.history_time: list[int] = []
         self.history_scada_error: list[float] = []
@@ -167,7 +167,7 @@ class DashboardController:
 
             self.last_clean_state = {k: v.copy() for k, v in noisy.items()}
             self.last_trusted_est = {k: v.copy() for k, v in est_state.items()}
-            self.prev_raw_vm = noisy["bus_vm_pu"].copy()
+            self.telemetry_check.previous_vm = noisy["bus_vm_pu"].copy()
 
             scada_comp, twin_comp, _scada_v, _twin_v = self._compute_rmse(
                 true_state, noisy, est_state
@@ -309,50 +309,22 @@ class DashboardController:
         Detect anomalies purely from telemetry, physics residuals, and AI features
         without inspecting attacker internals.
         """
-        num_buses = len(self.grid.net.bus)
         num_lines = len(self.grid.net.line)
 
         ref_vm = self.last_trusted_est["bus_vm_pu"]
-        ref_p = self.last_trusted_est["bus_p_mw"]
         ref_line_p = self.last_trusted_est["line_p_mw"]
 
         raw_vm = perceived_state["bus_vm_pu"]
-        raw_p = perceived_state.get("bus_p_mw", np.zeros(num_buses))
         safe_vm = np.nan_to_num(raw_vm, nan=0.0)
-        safe_p = np.nan_to_num(raw_p, nan=0.0)
-
-        if self.prev_raw_vm is not None:
-            for i in range(num_buses):
-                if not np.isnan(raw_vm[i]) and abs(raw_vm[i] - self.prev_raw_vm[i]) < 1e-9:
-                    self.static_vm_counts[i] += 1
-                else:
-                    self.static_vm_counts[i] = 0
-        self.prev_raw_vm = raw_vm.copy()
+        findings = self.telemetry_check.check(perceived_state, self.last_trusted_est)
 
         prelim_res = {"bus_vm_pu": np.abs(safe_vm - ref_vm)}
         features = self.extractor.extract(perceived_state, prelim_res)
         ai_preds = self.detector.predict(features).astype(float)
 
-        v_res = np.abs(safe_vm - ref_vm)
-        p_res = np.abs(safe_p - ref_p)
-        p_scale = np.maximum(np.abs(ref_p), 35.0)
-        p_rel = p_res / p_scale
-
-        dos_mask = np.isnan(raw_vm) | np.isnan(raw_p)
-        v_anomaly = v_res > 0.05
-        p_anomaly = p_rel > 0.25
-        replay_anomaly = self.static_vm_counts >= 2
-
-        phys_flag = dos_mask | v_anomaly | p_anomaly | replay_anomaly
-        norm_res = np.where(
-            dos_mask,
-            1.0,
-            np.clip(np.maximum(v_res / 0.1, p_rel / 0.3), 0.0, 1.0),
-        )
-        norm_res = np.where(replay_anomaly, np.maximum(norm_res, 0.85), norm_res)
-
-        temporal_cons = np.where(phys_flag, 0.0, 1.0)
-        spatial_cons = np.where(phys_flag, 0.0, 1.0)
+        norm_res = findings.severity
+        temporal_cons = np.where(findings.flagged, 0.0, 1.0)
+        spatial_cons = np.where(findings.flagged, 0.0, 1.0)
 
         bus_suspicion = (
             0.4 * ai_preds
@@ -378,13 +350,13 @@ class DashboardController:
         line_trust = self.line_trust.update(ai_confidence=line_suspicion)
 
         detected_labels: list[str] = []
-        if np.any(replay_anomaly):
+        if np.any(findings.frozen):
             detected_labels.append("Replay Attack")
-        if np.any(v_anomaly & ~dos_mask & ~replay_anomaly):
+        if np.any(findings.voltage & ~findings.missing & ~findings.frozen):
             detected_labels.append("Voltage FDI")
-        if np.any(p_anomaly & ~dos_mask & ~replay_anomaly):
+        if np.any(findings.power & ~findings.missing & ~findings.frozen):
             detected_labels.append("Power Anomaly / FDI")
-        if np.any(dos_mask):
+        if np.any(findings.missing):
             detected_labels.append("DoS Dropout")
         if np.any(line_suspicion > 0.5):
             detected_labels.append("Command Spoofing")
@@ -419,7 +391,7 @@ class DashboardController:
             self.recovery_step += 1
             if self.recovery_step == 3:
                 self.attacker.attacks.clear()
-                self.static_vm_counts.fill(0)
+                self.telemetry_check.forget_repeats()
                 self._log("RECOVERY", "Attack vector neutralized — sanitized telemetry streaming.")
 
             progress = min(100, int((self.recovery_step / RECOVERY_TOTAL_STEPS) * 100))
@@ -517,7 +489,7 @@ class DashboardController:
 
         if self.stage == LifecycleStage.RECOVERY_STARTED and self.recovery_step == 2:
             self.attacker.attacks.clear()
-            self.static_vm_counts.fill(0)
+            self.telemetry_check.forget_repeats()
 
         load_mult = 1.0 + 0.05 * np.sin(self.time_step / 6.0)
         self.grid.step(np.ones(self.grid.get_num_loads()) * load_mult)
